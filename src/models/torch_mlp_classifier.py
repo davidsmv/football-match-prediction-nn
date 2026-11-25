@@ -27,7 +27,8 @@ class TorchMLPClassifier(BaseEstimator, ClassifierMixin):
         in the loss, so rare classes like draws count more).
         random_state: Seed for the weight initialisation.
         validation_fraction: Share of the last (most recent) training rows
-        held out to track validation loss. 0 disables it.
+        held out to track validation loss. Use 0 when passing X_val/y_val to
+        fit() after splitting raw data and fitting preprocessing on training.
         early_stopping_patience: Stop after this many epochs without a new
         best validation loss and restore the best weights. None disables it.
 
@@ -289,8 +290,10 @@ class TorchMLPClassifier(BaseEstimator, ClassifierMixin):
         # (divide by m = average over the batch)
         #
         # Running example:
-        #     X   = [[x0, x1, ...]]     # row vector: one sample, input_size features
-        #     dz1 = [[-0.45, -0.06]]    # row vector: one sample, hidden_size neurons
+        #    row vector: one sample, input_size features
+        #     X   = [[x0, x1, ...]]
+        #     row vector: one sample, hidden_size neurons
+        #     dz1 = [[-0.45, -0.06]]
         # Each weight update is (input feature) * (hidden error):
         #     dW1[feature_i, neuron_j] = X[feature_i] * dz1[neuron_j]
         # Feature i should take as much blame as it contributed to the
@@ -339,7 +342,13 @@ class TorchMLPClassifier(BaseEstimator, ClassifierMixin):
             self.W2 -= lr * dW2
             self.b2 -= lr * db2
 
-    def fit(self, X, y):
+    def fit(self, X, y, *, X_val=None, y_val=None):
+        """Fit weights, optionally using separately preprocessed validation.
+
+        For strict holdout evaluation, split raw fixtures before fitting any
+        preprocessing and pass their transformed validation inputs here.
+        validation_fraction retains the legacy split for direct array usage.
+        """
         X, y = check_X_y(X, y)
         # classes_ + searchsorted map arbitrary labels (e.g. -1/0/1) to the
         # 0..C-1 indices CrossEntropyLoss/argmax require.
@@ -348,10 +357,27 @@ class TorchMLPClassifier(BaseEstimator, ClassifierMixin):
 
         if self.class_weight not in (None, "balanced"):
             raise ValueError("class_weight must be None or 'balanced'.")
-        n_val = int(len(X) * self.validation_fraction)
+        if (X_val is None) != (y_val is None):
+            raise ValueError("X_val and y_val must be supplied together.")
+        external_validation = X_val is not None
+        if external_validation:
+            if self.validation_fraction != 0:
+                raise ValueError(
+                    "Use validation_fraction=0 with explicit validation data."
+                )
+            X_val, y_val = check_X_y(X_val, y_val)
+            if X_val.shape[1] != X.shape[1]:
+                raise ValueError("Validation feature count must match training.")
+            if not np.isin(y_val, self.classes_).all():
+                raise ValueError("Validation labels contain an unseen class.")
+            y_val = np.searchsorted(self.classes_, y_val)
+        n_val = (
+            len(X_val) if external_validation
+            else int(len(X) * self.validation_fraction)
+        )
         if self.early_stopping_patience is not None and n_val == 0:
             raise ValueError(
-                "early_stopping_patience requires validation_fraction > 0."
+                "early_stopping_patience requires validation data."
             )
 
         self._build_model(
@@ -360,7 +386,7 @@ class TorchMLPClassifier(BaseEstimator, ClassifierMixin):
         epochs, lr = self.epochs, self.lr
 
         # Rows are assumed time-ordered, so the tail is the most recent data.
-        if n_val:
+        if n_val and not external_validation:
             X_fit, y_fit = X[:-n_val], y_idx[:-n_val]
         else:
             X_fit, y_fit = X, y_idx
@@ -369,11 +395,13 @@ class TorchMLPClassifier(BaseEstimator, ClassifierMixin):
         X_tensor = torch.tensor(X_fit, dtype=torch.float32, device=self.device)
         y_tensor = torch.tensor(y_fit, dtype=torch.long, device=self.device)
         if n_val:
+            if not external_validation:
+                X_val, y_val = X[-n_val:], y_idx[-n_val:]
             X_val = torch.tensor(
-                X[-n_val:], dtype=torch.float32, device=self.device
+                X_val, dtype=torch.float32, device=self.device
             )
             y_val = torch.tensor(
-                y_idx[-n_val:], dtype=torch.long, device=self.device
+                y_val, dtype=torch.long, device=self.device
             )
 
         class_weights = None
@@ -409,12 +437,13 @@ class TorchMLPClassifier(BaseEstimator, ClassifierMixin):
         #   1) forward pass -> network produces logits for every sample
         #   2) compute loss -> tells us how wrong the predictions are
         #   3) backward pass -> compute gradients for each weight/bias
-        #   4) update parameters -> move weights in a direction that reduces loss
+        #   4) update parameters -> move weights in a direction that reduces
+        #      loss
         for epoch in range(epochs):
             # Forward pass: logits = raw scores for each class before softmax.
             # Example: for 3 classes, logits might look like [0.9, -0.4, 1.2].
-            # CrossEntropyLoss will convert these into probabilities internally,
-            # then compare them to the true class label.
+            # CrossEntropyLoss will convert these into probabilities
+            # internally, then compare them to the true class label.
             output = self.forward(X_tensor)
 
             # Loss tells us how far the model is from the correct answer.
@@ -438,15 +467,17 @@ class TorchMLPClassifier(BaseEstimator, ClassifierMixin):
                 self.val_losses_.append(val_loss)
                 if val_loss < best_val:
                     best_val, stale = val_loss, 0
-                    # Save the current state of the network so we can restore the
-                    # best-performing checkpoint if validation starts to worsen.
+                    # Save the current state of the network so we can restore
+                    # the best-performing checkpoint if validation starts to
+                    # worsen.
                     best_state = {
                         p: getattr(self, p).detach().clone() for p in params
                     }
                 else:
                     stale += 1
 
-            # Log every few epochs so we can see whether the loss is going down.
+            # Log every few epochs so we can see whether the loss is going
+            # down.
             if (epoch + 1) % print_step == 0:
                 val_msg = f", Val loss: {val_loss:.4f}" if n_val else ""
                 logger.info(
