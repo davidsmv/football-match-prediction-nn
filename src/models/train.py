@@ -11,7 +11,12 @@ class Train:
     DATA_DIR = "data"
 
     def __init__(self):
-        pass
+        self.X, self.y = self.data_ready()
+
+    def data_ready(self):
+        df = self.load_data()
+        X, y = self.prepare_target(df)
+        return X, y
 
     def load_data(self):
         add_project_root_to_python_path(
@@ -20,7 +25,10 @@ class Train:
         path = get_data_directory(self.DATA_DIR)
         frames = []
         for file in sorted(path.glob("*.csv")):
-            season_match = re.search(r"fixtures_(\d{4}-\d{4})$", file.stem)
+            season_match = re.search(
+                r"fixtures_(\d{4}-\d{4})$",
+                file.stem
+            )
             season = season_match.group(1) if season_match else None
 
             temp_df = pd.read_csv(file)
@@ -36,10 +44,30 @@ class Train:
         df = df.dropna(how="all", subset=cols_to_check)
         return df
 
-    def prepare_target(self):
-        pass
+    @staticmethod
+    def label_home_outcome(score):
+        if pd.isna(score):
+            return None
+        try:
+            home_score, away_score = map(int, score.split("–"))
+            if home_score > away_score:
+                return 1
+            elif home_score < away_score:
+                return -1
+            else:
+                return 0
+        except Exception as e:
+            print(f"Error encoding score '{score}': {e}")
+            return None
 
-    def split_data(self):
+    def prepare_target(self, df):
+        df_cleaned = df[df["score"].notna()]
+        # X = df_cleaned.drop(columns=["score"])
+        X = df_cleaned
+        y = df_cleaned["score"].apply(self.label_home_outcome)
+        return X, y
+
+    def split_data(self, X, y):
         pass
 
     def train_model(self, X_train, y_train):
@@ -49,8 +77,8 @@ class Train:
         pass
 
     def main(self):
-        df = self.load_data()
-        target = self.prepare_target()
-        X_train, X_val, y_train, y_val = self.split_data()
+        X_train, X_val, y_train, y_val = self.split_data(
+            self.X, self.y
+        )
         model = self.train_model(X_train, y_train)
         self.evaluate(model, X_val, y_val)
