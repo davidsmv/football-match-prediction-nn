@@ -1,6 +1,7 @@
 import re
 
 import pandas as pd
+from loguru import logger
 
 from src.utils.path_utils import (add_project_root_to_python_path,
                                   get_data_directory)
@@ -11,11 +12,15 @@ class Train:
     DATA_DIR = "data"
 
     def __init__(self):
-        self.X, self.y = self.data_ready()
+        self.X, self.y = self.load_and_prepare_data()
 
-    def data_ready(self):
-        df = self.load_data()
-        X, y = self.prepare_target(df)
+    def load_and_prepare_data(self):
+        try:
+            df = self.load_data()
+            X, y = self.prepare_features_and_target(df)
+        except Exception as e:
+            logger.error(f"Error preparing data: {e}")
+            X, y = None, None
         return X, y
 
     def load_data(self):
@@ -57,10 +62,10 @@ class Train:
             else:
                 return 0
         except Exception as e:
-            print(f"Error encoding score '{score}': {e}")
+            logger.error(f"Error encoding score '{score}': {e}")
             return None
 
-    def prepare_target(self, df):
+    def prepare_features_and_target(self, df):
         df_cleaned = df[df["score"].notna()]
         # X = df_cleaned.drop(columns=["score"])
         X = df_cleaned
