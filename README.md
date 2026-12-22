@@ -33,11 +33,16 @@ python src/services/fbref_data_scraper.py
 ## Project Structure
 
 ```
+data/
+└── raw/                        # Scraped fixture CSVs (git-ignored)
 src/
+├── data/
+│   └── match_data_loader.py    # Loads the season CSVs into one DataFrame
+├── models/                     # Features, classifiers, training, EDA notebook
 ├── services/
-│   ├── fbref_data_scraper.py  # Main scraper
-│   └── notebooks/              # Data exploration notebooks
-├── data/                       # Scraped CSV/HTML output
+│   └── fbref_data_scraper.py   # Main scraper
+├── utils/
+│   └── path_utils.py           # Project and data paths
 └── main.py                     # Entry point (WIP)
 ```
 

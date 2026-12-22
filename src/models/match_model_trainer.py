@@ -1,17 +1,12 @@
-import re
-
 import pandas as pd
 from loguru import logger
 
-from src.utils.path_utils import (add_project_root_to_python_path,
-                                  get_data_directory)
+from src.data.match_data_loader import MatchDataLoader
 
 
 class MatchModelTrainer:
-    PROJECT_ROOT_NAME = "football-match-prediction-nn"
-    DATA_DIR = "data"
-
-    def __init__(self):
+    def __init__(self, data_loader: MatchDataLoader | None = None):
+        self.data_loader = data_loader or MatchDataLoader()
         self.X, self.y = self.load_and_prepare_data()
 
     def load_and_prepare_data(
@@ -23,47 +18,12 @@ class MatchModelTrainer:
         if loading or preparation fails.
         """
         try:
-            df = self.load_data()
+            df = self.data_loader.load()
             X, y = self.prepare_features_and_target(df)
         except Exception as e:
             logger.error(f"Error preparing data: {e}")
             X, y = None, None
         return X, y
-
-    def load_data(self) -> pd.DataFrame:
-        """Load match data from CSV files in the data directory.
-
-        Returns a concatenated DataFrame of all match data.
-        If loading fails, returns an empty DataFrame.
-        """
-        add_project_root_to_python_path(
-            self.PROJECT_ROOT_NAME
-        )
-        path = get_data_directory(self.DATA_DIR)
-        frames = []
-        try:
-            for file in sorted(path.glob("*.csv")):
-                season_match = re.search(
-                    r"fixtures_(\d{4}-\d{4})$",
-                    file.stem
-                )
-                season = season_match.group(1) if season_match else None
-
-                temp_df = pd.read_csv(file)
-                temp_df["season"] = season
-                frames.append(temp_df)
-
-            df = pd.concat(
-                frames, ignore_index=True
-            ) if frames else pd.DataFrame()
-            # Drop rows where all columns except 'season' are NaN
-            cols_to_check = df.columns.difference(["season"])
-
-            df = df.dropna(how="all", subset=cols_to_check)
-            return df
-        except Exception as e:
-            logger.error(f"Error loading data: {e}")
-            return pd.DataFrame()
 
     @staticmethod
     def label_home_outcome(score) -> int | None:

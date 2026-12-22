@@ -15,7 +15,8 @@ from selenium.webdriver.support.ui import WebDriverWait
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
-DATA_DIR = Path(__file__).parent.parent / "data"
+# Resolved locally because this file runs as a script, without `src` imports.
+DATA_DIR = Path(__file__).resolve().parents[2] / "data" / "raw"
 
 
 def _detect_chrome_major_version() -> int | None:
