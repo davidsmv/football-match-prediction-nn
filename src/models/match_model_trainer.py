@@ -1,5 +1,4 @@
 import pandas as pd
-from loguru import logger
 
 from src.data.match_data_loader import MatchDataLoader
 
@@ -9,60 +8,43 @@ class MatchModelTrainer:
         self.data_loader = data_loader or MatchDataLoader()
         self.X, self.y = self.load_and_prepare_data()
 
-    def load_and_prepare_data(
-            self
-    ) -> tuple[pd.DataFrame | None, pd.Series | None]:
+    def load_and_prepare_data(self) -> tuple[pd.DataFrame, pd.Series]:
         """Load match data and prepare its features and target.
 
-        Returns the feature DataFrame and target Series, or ``(None, None)``
-        if loading or preparation fails.
+        Errors from loading or preparation are raised, not hidden.
         """
-        try:
-            df = self.data_loader.load()
-            X, y = self.prepare_features_and_target(df)
-        except Exception as e:
-            logger.error(f"Error preparing data: {e}")
-            X, y = None, None
-        return X, y
+        df = self.data_loader.load()
+        return self.prepare_features_and_target(df)
 
     @staticmethod
-    def label_home_outcome(score) -> int | None:
-        """Encode the home team's match outcome based on the score.
+    def label_home_outcome(score: str) -> int:
+        """Encode the home team's result from a score like ``"2–1"``.
 
-        Returns 1 if the home team won, -1 if the home team lost,
-        0 if the match was a draw, or None if the score is invalid.
+        Returns 1 for a home win, -1 for an away win, and 0 for a draw.
+        Raises ValueError if the score is missing or not in that format.
         """
-        if pd.isna(score):
-            return None
         try:
             home_score, away_score = map(int, score.split("–"))
-            if home_score > away_score:
-                return 1
-            elif home_score < away_score:
-                return -1
-            else:
-                return 0
-        except Exception as e:
-            logger.error(f"Error encoding score '{score}': {e}")
-            return None
+        except (AttributeError, ValueError) as e:
+            raise ValueError(f"Invalid match score: {score!r}") from e
+
+        if home_score > away_score:
+            return 1
+        if home_score < away_score:
+            return -1
+        return 0
 
     def prepare_features_and_target(
             self, df: pd.DataFrame
-    ) -> tuple[pd.DataFrame | None, pd.Series | None]:
-        """Prepare features and target for model training.
+    ) -> tuple[pd.DataFrame, pd.Series]:
+        """Return played matches as features ``X`` and their outcomes ``y``.
 
-        Returns a tuple of (X, y) where X is the feature DataFrame and y is the
-        target Series. If an error occurs, returns (None, None).
+        Unplayed fixtures (no score) are excluded. ``X`` keeps the score
+        because the feature transformer uses past results.
         """
-        try:
-            df_cleaned = df[df["score"].notna()]
-            # X = df_cleaned.drop(columns=["score"])
-            X = df_cleaned
-            y = df_cleaned["score"].apply(self.label_home_outcome)
-            return X, y
-        except Exception as e:
-            logger.error(f"Error preparing features and target: {e}")
-            return None, None
+        X = df[df["score"].notna()]
+        y = X["score"].apply(self.label_home_outcome)
+        return X, y
 
     def split_data(
             self, X, y, train_frac: float
